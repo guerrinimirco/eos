@@ -279,8 +279,11 @@ If you use this code, please cite the paper of the model you use (listed in its
 Prakash, PRD 112, 094014 (2025). A complete description is in M. Guerrini, PhD
 thesis, University of Ferrara (2026), chapter 2.
 
-The library is a 2026 rewrite of the Mathematica and Python code of my PhD,
-prepared with Claude Code. If you need help using it, write to me.
+This library is primarily an improved 2026 rewrite, developed with the help of 
+Claude Code, of code I originally wrote in Mathematica and Python during my 
+Master's thesis and throughout my PhD.
+
+If you need any help using it, feel free to contact me.
 
 ## License
 
