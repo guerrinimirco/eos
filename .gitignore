@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+**/*-checkpoint.ipynb
+
+# Test caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated tables, plots and scratch output.
+# output/ is the one home for these; output/public/ is the curated subset
+# meant to be shared on GitHub, so it is un-ignored.
+output/
+!output/public/
+!output/public/**
+sfho_tables_output/
+eos_plots/
+compose_comparison_plots/
+
+# Tables and phase boundaries written by the solvers while exploring.
+# Ignored by LOCATION, not by extension: `*.dat` would also swallow
+# golden reference tables under test/ and plot/data/samples/*.dat (observational input).
+# This one glob replaces ~60 individually listed test/zlvmit paths.
+test/zlvmit/*.dat
+test/**/table_hybrid_*.dat
+test/**/phase_boundaries_*.dat
+
+# Raw posterior samples (~160 MB). Build inputs for the contours, not runtime
+# data: everything at run time reads the derived CSVs in
+# eos/general/data/contours/. Re-fetch with `python plot/fetch_samples.py`,
+# which verifies each download against a recorded sha256. Provenance is in
+# plot/data/samples/SOURCES.md, which stays tracked along with the small
+# extracted tables and the heavy-ion / chiral-EFT bands.
+plot/data/samples/J0030.txt
+plot/data/samples/J0740.txt
+plot/data/samples/HESS.txt
+plot/data/samples/J0614.dat
+plot/data/samples/J0614_Miller.txt
+plot/data/samples/GW190425_nocosmo.h5
+plot/data/samples/GW170817_GWTC-1.hdf5
+plot/data/samples/*.part
+plot/data/samples/*.mismatch
+
+# The Python 3.9 copy of the baselines: the frozen ones are test/baseline/.
+test/baseline_py39/
+
+# Notebook scratch
+notebooks/zlvmit_test.ipynb
+
+# Generated knowledge graph (graphify)
+graphify-out/

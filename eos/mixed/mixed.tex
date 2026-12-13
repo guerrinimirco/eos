@@ -1,0 +1,933 @@
+\documentclass[aps,prc,onecolumn,superscriptaddress,nofootinbib,10pt]{revtex4-2}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newcommand{\nB}{n_B}
+\newcommand{\nC}{n_C}
+\newcommand{\nS}{n_S}
+\newcommand{\muB}{\mu_B}
+\newcommand{\muC}{\mu_C}
+\newcommand{\muS}{\mu_S}
+\newcommand{\mutB}{\tilde\mu_B}
+\newcommand{\phH}{\mathrm{H}}
+\newcommand{\phQ}{\mathrm{Q}}
+
+\begin{document}
+
+\title{The hadron--quark mixed phase: a one-parameter family between the
+       Gibbs and Maxwell constructions \\
+       --- as implemented in \texttt{eos/mixed}}
+
+\author{M.~Guerrini}
+\affiliation{University of Ferrara}
+
+\begin{abstract}
+The \texttt{eos/mixed} subpackage builds the first-order deconfinement
+transition between a hadronic phase and a quark phase. It is a
+\emph{composite engine}, not a model: it supplies no matter of its own, and
+couples two validated bulk equations of state --- DD2~\cite{Typel2010,
+HempelSchaffnerBielich2010} for hadrons and vMIT~\cite{Chodos1974,Gomes2019}
+for quarks --- through a single narrow interface, the phase-adapter contract.
+A continuous parameter $\eta \in [0,1]$ selects how much of electric-charge
+neutrality is imposed phase by phase rather than on the mixture as a whole,
+so that $\eta = 0$ is the Gibbs construction~\cite{Glendenning1992},
+$\eta = 1$ is Maxwell, and intermediate values interpolate between them in
+the sense of Constantinou et al.~\cite{Constantinou2023,Constantinou2025},
+the second of which extends the framework to finite temperature. This note
+states
+the contract, the equilibrium conditions, how the unknown vector and the
+residual are \emph{derived} from a per-charge regime declaration rather than
+enumerated per mode, and what a mixed table reports beyond a point equation
+of state. It is written from the code, as its specification: every equation
+here is asserted by the \texttt{verify/} suite or by \texttt{test/mixed/}.
+\end{abstract}
+
+\maketitle
+
+\section*{Where the parameters are}
+
+A composite engine's parameter argument is the \emph{pair of phases}
+(Sec.~\ref{sec:contract}), each closing over its own model's numbers; those
+numbers, and the equations they pin down, are in the sibling documents ---
+\texttt{eos/dd2/dd2.tex}, \texttt{eos/vmit/vmit.tex}, and likewise for
+\texttt{sfho}, \texttt{zl}, \texttt{did} and \texttt{alphabag}.
+Everything the engine itself carries is stated here: the contract, the
+equilibrium conditions, the assembly, the numerical constants of the solve, and
+what a mixed table reports beyond a point equation of state.
+
+\section{What is being solved}
+
+At a given total baryon density $\nB$, temperature $T$ and construction
+parameter $\eta$, a hadronic phase H occupying volume fraction $1-\chi$
+coexists with a quark phase Q occupying $\chi$. The two phases are separate
+thermodynamic systems, each with its own composition and its own set of
+conserved-charge chemical potentials; coexistence is the statement that
+certain of those potentials are shared and that certain charges are conserved
+only in the volume average. Which ones is exactly the content of the
+construction, and it is the only thing that changes between $\eta = 0$ and
+$\eta = 1$.
+
+$\chi$ is an unknown of the solve, not an input, and it is deliberately
+\emph{not} clamped to $[0,1]$. Its value classifies the density: $\chi \le 0$
+means the point is still pure hadronic, $\chi \ge 1$ that it is already pure
+quark, and $0 < \chi < 1$ that it lies inside the coexistence window. The
+onset and offset densities are located by exactly that sign change, which is
+why the solver must be allowed to return the analytic continuation outside
+the window.
+
+\section{The phase-adapter contract}
+\label{sec:contract}
+
+Everything this engine knows about any bulk model passes through one
+interface, and a \emph{pairing} is two declared phases handed to the solver:
+DD2$+$vMIT is the shipped default, SFHo, ZL, DID and alphaBag adapters ship
+alongside it, and two \emph{branches} of one functional (two NJL pairing patterns) pair the same
+way --- the engine cannot tell a two-model pairing from a two-branch one,
+which is the point. An adapter is a map
+%
+\begin{equation}
+\big( \text{the phase's conserved-charge potentials},\, T \big)
+\;\longmapsto\;
+\big\{ n_i \big\},\; \nB,\, \nC,\, \nS,\; P,\, \varepsilon,\, s;\;
+\muB,\, \muC,\, \muS;\; \kappa ,
+\label{eq:adapter}
+\end{equation}
+%
+which solves that phase's own internal self-consistency --- the meson field
+equations for a density-dependent relativistic mean field, the vector-field
+fixed point for a bag model, the gap equation for a chirally broken one --- at
+the \emph{given} potentials, and reports
+the resulting block. There is no $\eta$ in Eq.~(\ref{eq:adapter}), no mixing
+and no neutrality: those are conditions on the \emph{pair} of phases. An
+adapter describes one phase in isolation, and pairing a different hadronic or
+quark model is writing an adapter, not editing the solver.
+
+\paragraph{The block.} \texttt{PhaseThermo}
+(\texttt{eos.general.state}) is matter only --- no leptons and no photons,
+because those are shared by the whole system and in a mixed phase may be shared
+differently from the matter. A thermal meson gas, on the other hand, \emph{is}
+part of the phase and is listed in \texttt{densities} beside the baryons, which
+is what makes the reported $\nC$ and $\nS$ the TOTAL non-leptonic charge and
+strangeness the neutrality and fixed-fraction conditions are stated in terms
+of. The fields are:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+field & meaning \\
+\midrule
+\texttt{T} & temperature [MeV] \\
+\texttt{mu\_B}, \texttt{mu\_C}, \texttt{mu\_S}
+  & the conserved-charge potentials, $\muC = \mu_p - \mu_n$ \\
+\texttt{fields} & the model's own self-consistent solution, in its own names;
+                  empty where it has none \\
+\texttt{densities} & every active species: baryons, quarks, any thermal meson
+                     gas [fm$^{-3}$] \\
+\texttt{mu\_i} & Eq.~(\ref{eq:projection}), derived, never independent \\
+\texttt{mu\_eff\_i} & $\mu_i - \Sigma^0_i$, the potential entering the Fermi
+                      integrals \\
+\texttt{m\_eff\_i} & the Dirac effective masses, per species \\
+\texttt{n\_B}, \texttt{n\_C}, \texttt{n\_S} & the phase's charge densities
+                                              [fm$^{-3}$] \\
+\texttt{P}, \texttt{eps}, \texttt{s} & [MeV\,fm$^{-3}$, MeV\,fm$^{-3}$,
+                                       fm$^{-3}$] \\
+\texttt{mu\_dot\_n} & $\sum_i \mu_i n_i$ over this phase \\
+\texttt{Sigma\_R} & rearrangement self-energy; enters $\mu$ and $P$, never
+                    $\varepsilon$ \\
+\texttt{condensation} & $\kappa = \max_j |\mu^{*}_j|/m_j$ over the meson gas;
+                        $0$ without one \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+\texttt{mu\_eff\_i} and \texttt{m\_eff\_i} are carried rather than
+recomputed because neither can be reconstructed without the fields and the
+per-species couplings, which the engine does not have.
+\texttt{mu\_dot\_n} is supplied by the model rather than derived here, because
+a mean field splits the field energy between $\mu$ and $P$ in a way only the
+model knows --- a thermal meson gas, for instance, contributes
+$\sum_j \mu^{*}_j n_j$ at its \emph{effective} potentials. It is not
+decoration: it is what the $10^{-8}$ Euler check of Eq.~(\ref{eq:euler})
+consumes, through
+$\texttt{euler\_residual()} = (\varepsilon + P - Ts -
+\texttt{mu\_dot\_n})/\varepsilon$.
+
+The last entry, $\kappa = \max_j |\mu^{*}_j| / m_j$ over the phase's thermal
+meson gas, is the phase's distance from Bose condensation, and it is on the
+contract for a reason that is not cosmetic. A Bose--Einstein condensate is not
+implemented anywhere in this repository; the shared Bose routine caps
+$\mu^{*}_j$ at $m_j$ instead of diverging, so a condensed phase does not blow
+up --- it quietly stops absorbing charge and returns an entropy that drifts
+negative, while every solve around it converges beautifully. The mixed system
+has no other way to see that, because it sees a phase only through
+Eq.~(\ref{eq:adapter}), so a point with $\kappa \ge 1$ in either phase is
+REFUSED rather than returned. A quark phase has no meson gas and reports
+$\kappa = 0$, which is the physical answer rather than a missing value.
+
+Two further properties of Eq.~(\ref{eq:adapter}) are load-bearing.
+
+\paragraph{One decomposition.} Both adapters report the same projection
+%
+\begin{equation}
+\mu_i = B_i \muB + C_i \muC + S_i \muS ,
+\label{eq:projection}
+\end{equation}
+%
+with $C$ the electric charge of strongly-interacting matter only (leptons
+excluded) and $S = +1$ per $s$ quark, the opposite of the PDG sign. Because
+both phases speak Eq.~(\ref{eq:projection}), the coexistence conditions can
+be written in terms of $(\muB, \muC, \muS)$ without either side knowing which
+engine produced the other.
+
+\paragraph{Determinism.} An adapter must be a function of its arguments
+alone: the same potentials must give the same block, to the last digit,
+however the point was reached. The mixed residual is differentiated
+numerically, so an adapter that remembered the previous trial point would
+make the Jacobian differentiate that memory along with the physics. This is
+why warm starts are passed in as explicit arguments and why the one thing
+that \emph{is} cached --- the hadronic phase's starting field configuration
+--- is a constant of the solve rather than a running state.
+
+\paragraph{The baryon-potential flavour is DECLARED, not assumed.} A phase's
+slot in the unknown vector carries either the kinetic potential
+$\mutB = \muB - \Sigma^R$ or the physical $\muB$, and which one is a declared
+property of the phase (\texttt{potential\_kind}), not a constant of the
+engine. DD2 declares kinetic: its rearrangement self-energy $\Sigma^R$ is a
+function of the phase density, itself an unknown of the phase-internal solve,
+so carrying $\muB$ would put that circularity inside the outer iteration ---
+carrying $\mutB$ leaves it inside the adapter, and the smooth variation of
+the effective potentials along a density sweep is what makes warm starts
+work. SFHo (constant couplings, $\Sigma^R = 0$), vMIT, alphaBag and ZL
+all declare physical. The matching row always compares the PHYSICAL
+potentials --- read off the slot for a physical-kind phase, restored at
+assembly for a kinetic one --- so the two kinds mix freely in one pair.
+
+\paragraph{The Phase declaration.} Concretely a pairing is two \texttt{Phase}
+records (\texttt{eos.mixed.adapters}), each closing over its own model's
+parameters --- for the composite engine the pair IS the parameter argument, in
+the first position of every public entry point, with DD2$+$vMIT one pairing
+among the shipped ones and
+\texttt{adapters.default\_pair(par, flags, vmit\_params)} its named
+constructor. Beyond the adapter map (\ref{eq:adapter}) and the potential kind, a phase
+declares how it may be seeded (a per-solve cache is FORBIDDEN for a
+branch-declared adapter, because there the seed chooses the root --- caching
+would change physics, not speed), an optional cold start from its own
+equilibrium, its validity limits (\texttt{supports\_S}; \texttt{max\_T}), and
+its optional capabilities: the pure per-mode wing sweep the stitched hybrid
+table uses, the frozen-composition block the adiabatic sound speed uses, and
+an analytic Jacobian block. Capabilities are optional by design --- a phase
+without one makes the feature that needs it raise, naming the phase, and the
+analytic Jacobian in particular is never generalized: each block
+differentiates one model's own field equations, and the numeric Jacobian
+remains the reference.
+
+\paragraph{The name of the surface.} In this repository the map
+Eq.~(\ref{eq:adapter}) is \texttt{thermo\_from\_mu}, in every model that ships
+one. Three models --- \texttt{dd2}, \texttt{sfho} and \texttt{did} --- once spelled
+it \texttt{thermo\_at\_potentials}, and in \texttt{sfho} and \texttt{did} that
+name sat above a lower evaluation layer already called
+\texttt{thermo\_from\_mu}, which takes the solved mean fields as arguments as
+well as the potentials. The ruling this document fixes is: \textbf{the contract
+surface is \texttt{thermo\_from\_mu}, and a lower layer that also takes the
+fields is \texttt{thermo\_from\_fields}} --- the name says what the function
+takes, which is the distinction that matters, and it removes the
+one-job-two-names split rather than freezing it. All three have since been
+renamed to match.
+
+\section{The $\eta$ family of constructions}
+
+Write the electron (and, when enabled, muon) gas as two populations. A
+\emph{local} population lives inside the structures and neutralises its own
+phase; a \emph{global} population is spread over the mixture and neutralises
+only the average. They carry weights $\eta$ and $1-\eta$:
+%
+\begin{equation}
+\text{local: } \mu_e^{\mathrm{L},\phH},\ \mu_e^{\mathrm{L},\phQ}
+\quad \text{(weight } \eta),
+\qquad
+\text{global: } \mu_e^{\mathrm{G}}
+\quad \text{(weight } 1-\eta).
+\label{eq:leptonsplit}
+\end{equation}
+%
+Neutrality is then imposed twice, each where its population lives:
+%
+\begin{align}
+\text{local } (\eta > 0): &\qquad
+   \nC^\phH = n_\ell^\phH , \qquad \nC^\phQ = n_\ell^\phQ ,
+\label{eq:neutral_local} \\
+\text{global } (\eta < 1): &\qquad
+   (1-\chi)\, \nC^\phH + \chi\, \nC^\phQ = n_\ell^{\mathrm{G}} ,
+\label{eq:neutral_global}
+\end{align}
+%
+where $n_\ell$ is the total negatively-charged lepton density of that domain.
+At $\eta = 1$ only Eq.~(\ref{eq:neutral_local}) survives: each phase is
+separately neutral, no charge is exchanged between them, and the two phases
+can only coexist at one pressure --- the Maxwell plateau, with a genuine
+density jump. At $\eta = 0$ only Eq.~(\ref{eq:neutral_global}) survives: each
+phase may be charged, charge is exchanged freely, and the pressure rises
+continuously through the window --- Gibbs. In between, both populations
+exist. Physically the intermediate case stands in for the finite surface
+tension and Coulomb energy of the mixed-phase structures, which suppress
+charge separation without forbidding it; here it is a controlled
+interpolation, not a derivation from a surface tension.
+
+Mechanical equilibrium carries the same weighting. Only the local leptons sit
+inside the structures whose pressures must balance, so
+%
+\begin{equation}
+P^\phH + \eta\, P_\ell^\phH \;=\; P^\phQ + \eta\, P_\ell^\phQ .
+\label{eq:mechanical}
+\end{equation}
+%
+The global leptons, the photons and any trapped neutrinos are common to both
+phases and cancel from Eq.~(\ref{eq:mechanical}) identically.
+
+\section{Conserved charges as a declaration}
+
+Each conserved quantity in $\{B, C, S, L_e\}$ is treated in one of three ways:
+
+\begin{description}
+\item[\textsc{global}] the potential is shared, $\mu_j^\phH = \mu_j^\phQ$,
+  and the charge is conserved in the volume average,
+  $(1-\chi) n_j^\phH + \chi\, n_j^\phQ = Y_j \nB$;
+\item[\textsc{local}] the potential is per-phase and the charge is conserved
+  inside each phase separately;
+\item[\textsc{not conserved}] the charge is not conserved at all: its
+  potential is eliminated from the unknown vector.
+\end{description}
+
+$B$ is \textsc{global} in every mode --- $\muB^\phH = \muB^\phQ$ is what makes
+the phases coexist at all. The four named equilibrium modes are four
+assignments of the remaining three charges:
+
+\begin{center}
+\begin{tabular}{lccccl}
+\toprule
+mode & $B$ & $C$ & $S$ & $L_e$ & independent variables \\
+\midrule
+\texttt{beta\_eq\_neutrinoless}     & global & --     & --     & --     & $(\nB, T)$ \\
+\texttt{beta\_eq\_neutrino\_trapped}& global & --     & --     & global & $(\nB, Y_{L_e}, T)$ \\
+\texttt{fixed\_YC}                  & global & global & --     & --     & $(\nB, Y_C, T)$ \\
+\texttt{fixed\_YC\_YS}              & global & global & global & --     & $(\nB, Y_C, Y_S, T)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+(``--'' is \textsc{not conserved}.) Nothing else in the engine enumerates
+modes. The unknown vector, the residual list and the analytic Jacobian are all
+\emph{assembled by reading the regimes}, so the four named modes are four
+configurations of one solver and an unnamed combination needs no new code.
+
+Three combinations are refused rather than mis-assembled, each with its own
+message: per-phase strangeness ($S$ \textsc{local}) is not wired, and
+\texttt{fixed\_YC\_YS} conserves strangeness globally over H$+$Q instead;
+$L_e$ \textsc{local} is not a defined mode at all --- the neutrino mean free
+path is far larger than the mixed-phase structures, so neutrinos cannot be
+localised in one of them; and $L_e$ \textsc{global} together with a conserved
+$C$ is refused because trapped neutrinos are defined on top of
+$\beta$-equilibrium charge, so a fixed $Y_C$ combined with a fixed $Y_{L_e}$ is
+not a defined mode.
+
+One further refusal is a declaration of a \emph{phase} rather than of a mode:
+a charge spec conserving $S$ globally raises if either phase declares
+\texttt{supports\_S = False}. A sector a phase does not implement is that
+adapter's own refusal --- \texttt{SpeciesFlags.sigma\_star}, a hidden-strange
+scalar, is refused by the DD2 adapter and by DD2's own flag object, not by the
+engine.
+
+\section{The equilibrium system}
+
+Because the adapters have already absorbed each phase's internal
+self-consistency, the unknowns here are only conserved-charge potentials,
+$\chi$, and the split lepton potentials:
+%
+\begin{equation}
+x = \Big(
+\underbrace{\mutB^\phH,\ \muB^\phQ,\ \chi}_{\text{always}} ,\;
+\underbrace{\muC^\phH, \muC^\phQ \ \text{or}\ \muC}_{C \text{ global}} ,\;
+\underbrace{\muS}_{S \text{ global}} ,\;
+\underbrace{\mu_{\nu_e}}_{L_e \text{ global}} ,\;
+\underbrace{\mu_e^{\mathrm{L},\phH}, \mu_e^{\mathrm{L},\phQ}}_{\eta > 0} ,\;
+\underbrace{\mu_e^{\mathrm{G}}}_{\eta < 1}
+\Big) ,
+\label{eq:unknowns}
+\end{equation}
+%
+four to nine numbers, rather than the full per-species $(\mu_i, n_i)$ vector
+a direct formulation would carry. The residual rows are, in order:
+%
+\begin{align}
+\muB^\phH - \muB^\phQ &= 0 ,
+&& \text{(baryon potentials match)}
+\label{eq:res_mub} \\
+(1-\chi)\, \nB^\phH + \chi\, \nB^\phQ - \nB &= 0 ,
+&& \text{(the average reproduces the target density)}
+\label{eq:res_nb} \\
+P^\phH + \eta P_\ell^\phH - P^\phQ - \eta P_\ell^\phQ &= 0 ,
+&& \text{(mechanical equilibrium, Eq.~\ref{eq:mechanical})}
+\label{eq:res_P}
+\end{align}
+%
+followed, by regime, by
+%
+\begin{align}
+(1-\chi)\, \nC^\phH + \chi\, \nC^\phQ - Y_C \nB &= 0 ,
+&& C\ \textsc{global}
+\label{eq:res_C} \\
+\muC^\phH + \eta\, \mu_e^{\mathrm{L},\phH}
+   - \muC^\phQ - \eta\, \mu_e^{\mathrm{L},\phQ} &= 0 ,
+&& C\ \textsc{global with leptons}
+\label{eq:res_Cmatch} \\
+(1-\chi)\, \nS^\phH + \chi\, \nS^\phQ - Y_S \nB &= 0 ,
+&& S\ \textsc{global}
+\label{eq:res_S} \\
+\eta \big[ (1-\chi) n_e^\phH + \chi n_e^\phQ \big]
+   + (1-\eta) n_e^{\mathrm{G}} + n_{\nu_e} - Y_{L_e} \nB &= 0 ,
+&& L_e\ \textsc{global}
+\label{eq:res_L}
+\end{align}
+%
+and closed by the neutrality rows Eqs.~(\ref{eq:neutral_local}) and
+(\ref{eq:neutral_global}), each present exactly when its lepton population is.
+
+The charge-matching row Eq.~(\ref{eq:res_Cmatch}) is where the construction
+enters the charge sector: at $\eta = 0$ it reduces to $\muC^\phH = \muC^\phQ$,
+the Gibbs statement that the two phases share a charge potential, and at
+$\eta = 1$ the local electron potentials shift it by exactly the amount that
+separate neutrality demands. The global electron potential does not appear in
+it, because it neutralises the average rather than either phase.
+
+In $\beta$ equilibrium ($C$ \textsc{not conserved}) the charge potential is
+not an unknown at all: it is eliminated by the weak condition applied with the
+$\eta$-weighted electron potential of that phase,
+%
+\begin{equation}
+\muC^{I} = \mu_{\nu_e}
+   - \big[ \eta\, \mu_e^{\mathrm{L},I} + (1-\eta)\, \mu_e^{\mathrm{G}} \big] ,
+\qquad I \in \{\phH, \phQ\} ,
+\label{eq:beta}
+\end{equation}
+%
+which for transparent matter ($\mu_{\nu_e} = 0$) is the repository's sign
+convention $\muC + \mu_e = 0$, i.e.\ $\muC = \mu_p - \mu_n$. Strangeness
+self-equilibrates in that case, $\muS = 0$.
+
+\section{Thermodynamics of the mixture}
+
+The matter phases are volume-averaged; the local leptons carry weight $\eta$
+and are themselves volume-averaged; the global leptons carry weight $1-\eta$;
+photons and trapped neutrinos are uniform across the whole mixture and are
+counted once:
+%
+\begin{align}
+P &= P^\phH + \eta P_\ell^\phH + (1-\eta) P^{\mathrm{G}}_\ell
+     + P_{\nu} + P_{\gamma} ,
+\label{eq:Ptot} \\
+\varepsilon &= (1-\chi)\, \varepsilon^\phH + \chi\, \varepsilon^\phQ
+     + \eta \big\langle \varepsilon_\ell \big\rangle
+     + (1-\eta)\, \varepsilon^{\mathrm{G}}_\ell
+     + \varepsilon_{\nu} + \varepsilon_{\gamma} ,
+\label{eq:epstot} \\
+s &= (1-\chi)\, s^\phH + \chi\, s^\phQ
+     + \eta \big\langle s_\ell \big\rangle + (1-\eta)\, s^{\mathrm{G}}_\ell
+     + s_{\nu} + s_{\gamma} ,
+\label{eq:stot}
+\end{align}
+%
+with $\langle X_\ell \rangle = (1-\chi) X_\ell^\phH + \chi X_\ell^\phQ$. The
+pressure is read off one phase rather than averaged because
+Eq.~(\ref{eq:res_P}) has made the two equal.
+
+Each lepton block is an ideal Fermi gas at its own potential, with
+antiparticles: for a species of mass $m$, degeneracy $g = 2$ ($g = 1$ for
+neutrinos, $m = 0$), $E = \sqrt{k^2 + m^2}$ and
+$f_\pm = \big[ 1 + e^{(E \mp \mu)/T} \big]^{-1}$,
+%
+\begin{align}
+n &= \frac{g}{2\pi^2 (\hbar c)^3} \int_0^\infty \!\! dk\; k^2
+     \big( f_+ - f_- \big) ,
+\qquad
+\varepsilon = \frac{g}{2\pi^2 (\hbar c)^3} \int_0^\infty \!\! dk\; k^2 E
+     \big( f_+ + f_- \big) ,
+\nonumber\\
+P &= \frac{g}{6\pi^2 (\hbar c)^3} \int_0^\infty \!\! dk\; \frac{k^4}{E}
+     \big( f_+ + f_- \big) ,
+\qquad
+s = \frac{\varepsilon + P - \mu n}{T} ,
+\label{eq:leptonkin}
+\end{align}
+%
+evaluated through the same shared routines the phases use, and the photons are
+%
+\begin{equation}
+P_\gamma = \frac{\pi^2 T^4}{45 (\hbar c)^3}, \qquad
+\varepsilon_\gamma = 3 P_\gamma, \qquad
+s_\gamma = \frac{4\pi^2 T^3}{45 (\hbar c)^3} , \qquad \mu_\gamma = 0 ,
+\label{eq:photons}
+\end{equation}
+%
+and they enter only when \texttt{SpeciesFlags.photons} is set, and only at
+$T > 0$. The engine carries its own \texttt{SpeciesFlags}
+(\texttt{eos/mixed/species.py}) with the six names of CLAUDE.md section 4, all
+defaulting to \texttt{False}. Every model carries the same six names, so a
+caller may hand one model's flag object to both a \texttt{Phase} and the
+mixture without translating it (\texttt{mixture\_flags}).
+
+The six split by where they are consumed. \texttt{hyperons},
+\texttt{deltas}, \texttt{thermal\_mesons} and the \texttt{muons} of the
+lepton gases are sectors of the models being coupled, and are delegated: each
+\texttt{Phase} carries its own model's flags. \texttt{photons} and
+\texttt{thermal\_neutrinos} belong to NEITHER phase --- like the
+$\eta$-split leptons they are uniform across the mixture --- and are consumed
+at the mixture level, counted once. That is why no adapter's \texttt{thermo}
+--- the surface the mixture assembles from --- adds a photon gas: the phases
+contribute matter, the mixture contributes the radiation, and
+Eq.~(\ref{eq:photons}) appears exactly once in
+Eqs.~(\ref{eq:Ptot})--(\ref{eq:stot}). A phase's \texttt{wing\_sweep} takes
+the opposite rule and carries the caller's own \texttt{photons}, because its
+rows are stitched into the hybrid table as they stand with no mixture layer
+above them; the two paths meet at $n_{\mathrm{offset}}$, where $\chi = 1$ and
+both describe the same matter, so a wing short of the gas would put a spurious
+step of Eq.~(\ref{eq:photons}) there.
+\texttt{thermal\_neutrinos} is carried and raises:
+the flavours a mode does not track are not wired in the engine.
+%
+Each lepton population is evaluated at the potential its own neutrality row
+fixed: $\mu_e^{\mathrm{L},\phH}$ and $\mu_e^{\mathrm{L},\phQ}$ for the local
+gases of Eq.~(\ref{eq:neutral_local}), $\mu_e^{\mathrm{G}}$ for the global one
+of Eq.~(\ref{eq:neutral_global}). The muon, where enabled, is transparent:
+$\mu_\mu = \mu_e - \mu_{\nu_e}$ within each population, and $n_\ell$ in
+Eqs.~(\ref{eq:neutral_local})--(\ref{eq:neutral_global}) is $n_e + n_\mu$.
+
+\paragraph{Euler / Hugenholtz--Van Hove.} The identity
+%
+\begin{equation}
+\varepsilon + P = T s + \sum_i \mu_i n_i
+\label{eq:euler}
+\end{equation}
+%
+must hold for the mixture as a whole, with the sum weighted exactly as
+Eqs.~(\ref{eq:epstot})--(\ref{eq:stot}) weight $\varepsilon$ and $s$, and with
+$\mu_\gamma = 0$. Unlike the pure-phase case this is not an algebraic
+identity: it holds only if every thermal and lepton term has been weighted
+consistently, so it is the sharpest single check on the assembly and it is
+asserted at $10^{-8}$ relative on every solved point
+(\texttt{HVH\_RTOL}).
+
+There is no $n_s$ and no identity $n_s = (\varepsilon - 3P)/m^*$ here, and no
+single-species kinetic block beyond Eq.~(\ref{eq:leptonkin}): the engine
+consumes each phase through Eq.~(\ref{eq:adapter}) and forms no scalar density
+of its own. The scalar densities and effective masses live in the phases, are
+reported per phase in \texttt{m\_eff\_i}, and the identities that produce them
+are in the models' own documents.
+
+\section{The two sound speeds}
+
+A first-order transition has two, and which is physical depends on how fast
+the matter is disturbed relative to the rate at which one phase converts into
+the other.
+
+The \emph{equilibrium} speed $c_{\mathrm{eq}}^2 = dP/d\varepsilon$ is taken
+along the solved sequence, with $\chi$ free to readjust: a compression is
+answered by converting hadrons into quarks rather than by raising the
+pressure. Through a Maxwell window it therefore vanishes identically, and
+through a Gibbs window it dips but stays finite. This is the speed that enters
+the TOV equations and whose causality bound $0 \le c^2 \le 1$ is checked
+before any table is integrated.
+
+The \emph{frozen} (adiabatic) speed $c_{\mathrm{ad}}^2$ holds $\chi$ fixed.
+The mixture is compressed faster than the phases can convert, the pressure has
+to rise, and $c_{\mathrm{ad}}$ does not collapse in the window. Freezing
+$\chi$ is the part that matters: freezing only the charge fractions would let
+the solve readjust $\chi$ and return to the plateau. Which \emph{compositional}
+variables are held alongside it is the further choice that separates the fast
+and slow propagation limits of Ref.~\cite{Constantinou2025} --- every particle
+fraction in the first, only the lepton fraction in the second, since there
+every chemical equilibrium but the $\beta$ one is imposed before
+differentiating. In addition each phase is
+compressed by the same factor, each keeps its own $Y_C$ and $Y_S$, and the
+leptons are re-neutralised against the frozen total charge. That convention is
+stated in full in the module documentation, because a different one gives a
+different number; with $\chi = 0$ and the leptons switched off it reduces
+exactly to the pure-hadronic adiabatic sound speed of \texttt{eos/dd2}.
+
+The gap between the two is what drives a composition $g$-mode across the
+transition.
+
+\section{What a mixed table reports}
+
+A composite engine returns more than a point equation of state. Alongside the
+rows --- bulk thermodynamics, $\chi$, the phase label, and every conserved
+charge resolved by phase --- a table returns the \emph{windows}: the onset and
+offset densities located on each isotherm and each combination of the fixed
+fractions. Those are what the transition curves $\nB^{\mathrm{onset}}(T)$ and
+$\nB^{\mathrm{offset}}(T)$ are made of, and they are part of the result rather
+than something the caller recovers afterwards by scanning the rows for where
+$\chi$ crossed $0$ and $1$.
+
+A \texttt{Window} carries \texttt{n\_onset}, the density at which $\chi$
+reaches $0$ --- the last hadronic point; \texttt{n\_offset}, the density at
+which it reaches $1$ --- the first pure quark point; \texttt{probes}, the
+solved points used to find them, kept so a caller can reuse them; and
+\texttt{onset\_state} / \texttt{offset\_state}, the converged fixed-$\chi$
+solves AT the boundaries when the window was refined exactly, \texttt{None}
+when a boundary is only a bisected estimate. Those two carry the full unknown
+vector at $\chi = 0$ and $\chi = 1$, which is what seeds a neighbouring
+temperature's boundary search and the window sweep's first point.
+
+Both densities are \texttt{nan} when there is no transition on the grid --- a
+physics outcome for those parameters, not a failure. \texttt{exists} is true
+only for a well-ordered window ($\nB^{\mathrm{offset}} >
+\nB^{\mathrm{onset}}$), because $\chi$ is a solved quantity rather than a
+monotone parameter and a sparse or noisy probe set can bracket the two
+crossings out of order. \texttt{reason} reports \emph{why} it is false as a
+distinct label, since the four outcomes are not interchangeable and reporting
+them as one would cost a scan the ability to tell physics from failure:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+label & meaning \\
+\midrule
+\texttt{ok}                     & \texttt{exists} is true \\
+\texttt{no\_transition}         & $\chi$ never crossed either target on this
+                                  grid \\
+\texttt{onset\_unbracketed}     & $\chi = 1$ was located, $\chi = 0$ was not \\
+\texttt{offset\_unbracketed}    & $\chi = 0$ was located, $\chi = 1$ was not \\
+\texttt{crossings\_out\_of\_order} & both located, but offset $\le$ onset \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The per-phase decomposition satisfies three cheap invariants at every solved
+point,
+%
+\begin{equation}
+Y_B^\phH + Y_B^\phQ = 1 , \qquad
+Y_C^\phH + Y_C^\phQ = Y_C , \qquad
+Y_S^\phH + Y_S^\phQ = Y_S ,
+\label{eq:partition}
+\end{equation}
+%
+on the volume-weighted convention $Y_j^I = w_I n_j^I / \nB$ with
+$w_\phH = 1-\chi$ and $w_\phQ = \chi$. The partition is what the global sums
+cannot show: at fixed total $Y_C$ the hadronic phase can be far more
+positively charged than the average while the quark phase carries the
+compensating negative charge, and how far that separation goes is exactly what
+$\eta$ controls.
+
+A solved point (\texttt{Result}) carries \texttt{converged},
+\texttt{error}, $\nB$, $T$, $\eta$, $\chi$, the two \texttt{PhaseThermo} blocks
+\texttt{th\_H} and \texttt{th\_Q}, the solved unknown-vector slots as
+\texttt{potentials}, the matched physical $\muB$, the totals $P$,
+$\varepsilon$, $s$ of Eqs.~(\ref{eq:Ptot})--(\ref{eq:stot}), and an
+\texttt{extras} dictionary. \texttt{in\_mixed\_phase} is $0 < \chi < 1$, and
+\texttt{phase} is \texttt{'H'}, \texttt{'mix'} or \texttt{'Q'}.
+
+\subsection*{The complete hybrid equation of state}
+
+The stitched table (\texttt{build\_mixed\_eos\_table}, and the mode-facing
+entry \texttt{hybrid\_table}) covers the whole density range with three
+segments cut on $\chi$,
+%
+\begin{equation}
+\nB < \nB^{\mathrm{onset}} : \ \text{pure hadronic}, \qquad
+\nB^{\mathrm{onset}} \le \nB \le \nB^{\mathrm{offset}} : \ \text{$\eta$-mixed},
+\qquad
+\nB > \nB^{\mathrm{offset}} : \ \text{pure quark},
+\end{equation}
+%
+and the \emph{whole} hybrid is at one equilibrium: the mode the charge
+declaration fixes holds in the wings and in the window alike. If $Y_C$ is
+fixed, every segment is solved at that $Y_C$; if neutrinos are trapped at
+$Y_{L_e}$, both wings trap them too. The wings are the pure models' own
+per-mode solves --- \texttt{eos.dd2}'s octet solver in the declared mode
+below the onset, \texttt{eos.vmit}'s mode solvers above the offset ---
+dispatched from the same regime assignment that shapes the mixed system, so a
+regime combination the window can solve gets a consistent wing without new
+code. Only the neutrality locality $\eta$ is specific to the mixed region: a
+pure phase has a single phase to neutralize, so there is no local/global
+distinction left for $\eta$ to interpolate, and the leptonless fixed-$Y_C$
+hybrid is a charged slice whose window is $\eta$-independent. Because the
+segments are cut on $\chi$ rather than matched on pressure, they meet by
+construction; before the table reaches a structure solver, round-off pressure
+inversions on a Maxwell plateau are clamped --- a drop counts as round-off when
+$|\Delta P| \le 10^{-12} \times$ scale (\texttt{\_P\_ROUNDOFF}) --- and any
+larger inversion, mechanical instability no construction has resolved, is
+refused.
+
+\subsection*{Several branches: the stable equation of state}
+
+A model with several branches --- the unpaired, 2SC and CFL pairing patterns
+of \texttt{eos.njl}, the (chiral branch, pattern) candidates of
+\texttt{eos.ccdm}, or a hadronic phase next to them --- gives one smooth
+equation of state per branch. Each is a \texttt{Phase} holding \emph{one}
+branch, and \texttt{branch\_table} builds the stable equation of state across
+all of them on a density grid, one line per $(T, \text{fractions})$. Each
+phase supplies its pure states at the mode's own equilibrium
+(\texttt{branch\_rows}), every grid density solved and only where the state is
+that branch.
+
+\paragraph{Where the transitions are.} At fixed $T$ and fixed fractions the
+Gibbs--Duhem relation reads, in every mode,
+%
+\begin{equation}
+dP = \nB\, dg , \qquad g = \frac{\varepsilon + P - T s}{\nB} ,
+\label{eq:dPdg}
+\end{equation}
+%
+since in $\beta$ equilibrium neutrality cancels the charge and lepton terms
+($n_C\, d\mu_C + n_e\, d\mu_e = 0$ with $\mu_C + \mu_e = 0$), and at held
+fractions they collect into $g = \muB + Y_C \mu_C + Y_S \mu_S$ (with trapped
+neutrinos, $g = \muB + Y_{L_e} \mu_{\nu_e}$). Each branch is therefore a curve
+$P(g)$, interpolated as a cubic Hermite spline whose slope at each row is that
+row's own $\nB$; a stretch along which $g$ falls ($dP/d\nB < 0$) is never
+stable and is dropped. The stable branch at given $g$ has the largest $P$, and
+where the upper envelope changes branch two branches cross,
+%
+\begin{equation}
+P_A(g_t) = P_B(g_t), \qquad
+n_{\mathrm{lo}} = \left.\frac{dP_A}{dg}\right|_{g_t} <
+n_{\mathrm{hi}} = \left.\frac{dP_B}{dg}\right|_{g_t} .
+\end{equation}
+%
+That crossing is the coexistence with every charge held locally in each phase.
+In neutrinoless $\beta$ equilibrium at $\eta = 1$ baryon number is the only
+global charge and it \emph{is} the Maxwell construction; everywhere else it
+locates and seeds the real one. The envelope is scanned only where every
+branch is known: up to the lowest $g$ of the branches solved to the top of the
+grid, and from the bottom only where a branch starting at the first grid
+density cannot win (by Eq.~(\ref{eq:dPdg}) $P$ rises with $g$, so below its
+first row a branch has $P$ below its first value). Densities outside are
+reported as \texttt{trimmed}.
+
+\paragraph{The window.} Each crossing $A \to B$ is filled with the
+$\eta$-mixed phase of this engine over the pair $(A, B)$: the boundaries are
+the fixed-$\chi$ solves at $\chi = 0$ and $\chi = 1$, seeded from the two
+branches' potentials at $g_t$, and the grid densities between them are swept.
+It is the full equilibrium of the regime declaration --- a common potential
+per globally conserved charge, mechanical equilibrium with each phase's local
+leptons weighted by $\eta$, the colour charges closed inside each phase --- so
+at fixed $Y_C$ the pressure rises through the window even at $\eta = 1$ ($B$
+and $C$ are both global), and at $\eta = 0$ it is the Gibbs construction.
+$\eta$ is chosen per transition. Up to (number of global charges) $+ 1$
+phases can coexist at fixed $T$ (the Gibbs phase rule): two in neutrinoless
+$\beta$ equilibrium at $\eta = 1$, three at $\eta = 0$ or fixed $Y_C$. The
+engine mixes two, so overlapping windows are reported, not constructed. A
+delivered line passes the gate of CLAUDE.md section~8: $P$ non-decreasing in
+$\nB$ and $0 \le dP/d\varepsilon \le 1$ along the isotherm.
+
+\paragraph{From lines solved elsewhere.} In neutrinoless $\beta$ equilibrium
+at $T = 0$ and $\eta = 1$ the crossing is the Maxwell construction itself, so
+the stable equation of state needs only each branch's line
+$(\nB, P, \varepsilon)$: \texttt{maxwell\_envelope} builds the same curves
+$P(g)$ with $g = \muB = (\varepsilon + P)/\nB$, the same envelope, and a
+plateau at every change of branch, with no mixed-phase solve. Its rows are
+the winning branch's own and, at each plateau, the two coexisting states
+$(n_{\mathrm{lo}}, P_t, g_t n_{\mathrm{lo}} - P_t)$ and
+$(n_{\mathrm{hi}}, P_t, g_t n_{\mathrm{hi}} - P_t)$; two stable stretches of
+one line are a plateau like any other. A range $(n_{\mathrm{lo}},
+n_{\mathrm{hi}})$ plays the part of the grid: a line starting at its bottom
+or ending at its top may continue past it. Under the first row
+$(\mu_1, P_1, n_1)$ of a line open below, convexity of $P(\muB)$ gives
+%
+\begin{equation}
+P_1 - n_1 (\mu_1 - \muB) \;\le\; P(\muB) \;\le\; P_1 ,
+\end{equation}
+%
+and either the rigorous reading is taken (only where the upper bound loses
+is delivered) or the line is taken to lose there. Where the lower bound
+already beats the other branches the line certainly wins below its first
+row and is reported. The engine's $\eta = 1$ window lands on the plateau to
+the Hermite crossing's accuracy.
+
+\section{The API surface}
+\label{sec:api}
+
+Three entry points, with the signatures every model in this repository carries
+plus the arguments a composite engine adds:
+%
+\begin{verbatim}
+eos_point(phases, mode, species, n_B=, T=|SnB=, eta=0.0,
+          leptons=True, x0=, analytic_jac=, check_consistency=True,
+          **conditions)
+eos_table(phases, mode, species, axes=, eta=0.0, fixed=, leptons=True,
+          window_only=True, analytic_jac=, refine="exact",
+          progress=, verbose=)
+eos_response(phases, mode, species, frozen="equilibrium", n_B=, T=0.0,
+             eta=0.0, leptons=True, rel_dn=1e-3, **conditions)
+\end{verbatim}
+%
+\texttt{phases} is the pairing --- two \texttt{Phase} objects --- and it
+occupies the position \texttt{par} occupies in a single-phase model, because
+for a composite engine the pair IS the parameter argument. There is no second
+signature: a caller who wants the DD2$+$vMIT hybrid writes
+\texttt{phases=adapters.default\_pair(par, flags, vmit\_params)}, and
+\texttt{phases=(sfho\_phase(...), njl\_phase(...))} is written the same way.
+\texttt{species} is the ENGINE's own \texttt{SpeciesFlags}: the phase-common
+sectors and the muons of the $\eta$-split lepton domains, the per-phase ones
+travelling inside each \texttt{Phase}.
+
+$\nB$ is always the TOTAL baryon density of the mixture, volume-averaged over
+both phases, not the density of either one. \texttt{x0} is a warm start in the
+slot order of \texttt{mixed\_slots(spec, eta, phases)}.
+
+\texttt{eos\_table} takes \texttt{axes} $=$ \texttt{\{'nB': grid, exactly one
+of 'T'/'SnB': grid, and optionally any of 'Y\_C'/'Y\_S'/'Y\_Le'\}} and returns
+\texttt{(rows, windows)}. \texttt{window\_only=True} solves the mixed system
+only between the located boundaries, where it is the only thing that can
+answer; outside, the far cheaper pure-phase solvers give the same state --- set
+it \texttt{False} to solve at every grid point, e.g.\ when studying $\chi$
+outside $[0,1]$. \texttt{refine} chooses the boundary resolution:
+\texttt{"exact"} finishes each boundary with one fixed-$\chi$ solve and marches
+those solves along the temperature axis, \texttt{"bisect"} stops at half a grid
+spacing. The \texttt{progress} callback is invoked once per completed line with
+the repository's standard dictionary \texttt{\{mode, line, n\_lines, temp\_key,
+temp, fracs, n\_solved, n\_requested, elapsed\_s\}} plus this engine's two
+extras \texttt{\{eta, window\}}; \texttt{verbose=True} installs the built-in
+printer.
+
+\texttt{eos\_response} implements two freezes, and every result carries
+$\chi$ and \texttt{phase} alongside them, because in a composite engine which
+regime the point is in decides which numbers in the dict mean anything.
+
+\begin{itemize}
+\item \texttt{frozen="equilibrium"} --- everything re-equilibrates. Central
+  differences over a relative density step \texttt{rel\_dn} give
+  $c_{\mathrm{eq}}^2 = \partial P/\partial\varepsilon$ at fixed $T$, returned
+  as \texttt{cs2\_eq}, and $C_V = (T/\nB)\,\partial s/\partial T$ at fixed
+  $\nB$, returned only at $T > 0$. Through a Maxwell window the pressure is
+  constant along that sequence, so \texttt{cs2\_eq} goes to zero: that is the
+  physics, not a failure. \emph{Both are defined only inside the coexistence
+  window.} Outside it the mixed system still has a root --- $\chi$ runs
+  negative or past one --- but that root is an analytic continuation, not the
+  state: at $\eta = 1$ it sits on the pressure plateau at every density, so
+  differentiating it returns zero for matter whose real sound speed is not
+  small. Both quantities are therefore \texttt{nan} at a pure-phase point, and
+  the equilibrium response there comes from that phase's own
+  \texttt{eos\_response}.
+\item \texttt{frozen="chi"} --- the quark volume fraction is held, and with it
+  each phase's charge and strangeness fractions; \texttt{leptons} chooses
+  whether the mixture is re-neutralised under the perturbation. Returns
+  \texttt{cs2\_frozen}, defined at every density: outside the window $\chi$ is
+  clipped and the answer is the pure phase's own frozen sound speed, so the
+  curve joins continuously at the boundaries.
+\end{itemize}
+
+\noindent
+The remaining freezes of the specification --- frozen per-species composition,
+frozen conserved fractions --- raise \texttt{NotImplementedError} naming the
+gap, and are recorded in \texttt{docs/DEFERRED.md}.
+
+\section{Numerics}
+
+\paragraph{Scaling and the gate.} Every residual row is made dimensionless
+before it is judged: density rows are divided by
+$n_{\rm scale} = \max(\nB, 0.01)\ \mathrm{fm^{-3}}$, potential equalities by the
+fixed $\mu_{\rm scale} = 100.0$~MeV, and the mechanical row by
+$\max\big(|P^\phH + \eta P_\ell^\phH|,\, |P^\phQ + \eta P_\ell^\phQ|,\,
+1.0\big)$ MeV\,fm$^{-3}$. A state is accepted when the largest scaled residual
+is below $10^{-10}$. The rows carry mixed units --- densities of order
+$10^{-1}\,\mathrm{fm}^{-3}$ against potentials of order
+$10^{3}\,\mathrm{MeV}$ --- so a gate on the raw norm would be dominated by
+whichever row happens to be largest and would accept states satisfying the
+others only loosely.
+
+\paragraph{Warm starts.} These dominate the cost, because the adapters are
+called once per residual evaluation. Three levels are used, in order of what
+they buy: the hadronic phase's starting field configuration is a constant of
+the solve and is computed once; each density seeds the next along the stiff
+$\nB$ axis, with a missed step bisected up to \texttt{max\_bisect} $= 6$
+levels; and each isotherm seeds the next. On top of that the mixed system
+is solved only \emph{inside} the located window --- outside it the far cheaper
+pure-phase solvers answer the same question --- and the window search on one
+isotherm is told where the previous isotherm found its boundaries, since they
+move smoothly with $T$. A hint that produces a boundary on the edge of the
+hinted range is discarded and the full search repeated, so a window that
+genuinely disappears is still reported as gone.
+
+The cold start is physical: each phase is placed at its OWN pure equilibrium
+point at the target density, which matches the $\eta = 1$ structure --- where
+each phase is separately neutral --- far better than a single shared $\mu_e$
+would, and is a sound seed at $\eta = 0$ too; $\chi$ starts mid-window. A pair
+whose first phase declares no cold start raises rather than guessing, and the
+caller passes \texttt{x0}.
+
+\paragraph{Exact boundaries by the fixed-$\chi$ solve.} A phase boundary is a
+$\chi$ crossing, and the crossing can be solved for directly: impose $\chi$
+and move $\nB$ into the unknown vector in its place,
+%
+\begin{equation}
+x = (\mutB^\phH,\ \muB^\phQ,\ \nB,\ \ldots) \quad \text{at given } \chi ,
+\end{equation}
+%
+with every residual row of the equilibrium system unchanged --- only which
+symbol is solved for moves. $\chi = 0$ then returns
+$\nB^{\mathrm{onset}}$ and $\chi = 1$ returns $\nB^{\mathrm{offset}}$, each in
+one solve, exactly, with no grid resolution in the answer (a normal solve at
+the reported onset gives $\chi$ at round-off). The scan stays as the
+cold-start finder --- the fixed-$\chi$ system can walk to the wrong root from
+far away --- so the scan decides \emph{which} root and the exact solve
+decides \emph{where}: the onset solve is seeded from the lowest mixed probe,
+the offset solve from the converged onset state, and a solve that fails or
+leaves the probes' bracket is rejected in favour of the bisected estimate. The
+scan itself uses \texttt{n\_probe} $= 12$ probes per line by default, refined up
+to \texttt{max\_refine} $= 2$ times --- each refinement adding
+$3 \times \texttt{n\_probe}$ probes on the bracketing subinterval --- when no
+hint is available. Where the probes never bracket a crossing --- below the
+onset the mixed system has no solution, so the surviving probes can begin
+above it with every $\chi > 0$ --- the boundary is walked to from the nearest
+mixed probe in warm-started steps of \texttt{tol}, at most
+\texttt{MAX\_WALK} $= 64$ of them. Going down, a step that fails \emph{is}
+the boundary and the walk returns that step's midpoint, so such a step takes
+none of the sweep's retry ladder: the ladder could only re-try, from ever
+closer midpoints, a target with no mixed solution. Measured on DID + NJL
+(\texttt{rg\_njl1}, three patterns, $T = 0$) that ladder was 833 of the 1825
+mixed residuals of one window search, and the window is bit-identical without
+it. Going up, a failure is only a failure: the step keeps the ladder, and a
+walk that cannot reach the crossing returns \texttt{nan} rather than an
+invented offset.
+Along a temperature axis the scan is then needed only twice: once two
+isotherms carry converged boundary states, the next isotherm's boundaries are
+two warm-started fixed-$\chi$ solves seeded by linear extrapolation of the
+entire boundary vector in $T$, with the scan as fallback whenever that march
+declines. Only converged states enter the extrapolation history, so a failed
+isotherm cannot poison it.
+
+\paragraph{Jacobian.} The reference path uses the solver's own numeric
+Jacobian and is the correctness oracle. A hand-assembled analytic Jacobian is
+available as the fast path, validated against finite differences and required
+to reach the same root; where a trial point drives a phase solve out of its
+domain, both paths answer with a large penalty residual so the outer iteration
+backs off instead of aborting. The analytic path lives in \texttt{backends/}
+and is deletable: a pairing in which either phase advertises no analytic block
+silently uses the numeric Jacobian, because \texttt{analytic\_jac=True} asks
+for the fast path where one exists, not for an error where none does.
+
+\paragraph{Non-convergence.} Reported, never raised, at the public boundary:
+the engine is used inside parameter scans that walk into regions where no
+hybrid equation of state exists, and a scan must be able to score such a point
+and move on. A converged point outside $[0,1]$ in $\chi$ is not a failure ---
+it is how the engine says which side of the transition the density is on.
+
+\section{Not implemented}
+
+Recorded in \texttt{docs/DEFERRED.md}: the frozen-per-species and
+frozen-conserved-fraction response freezes; $S$ \textsc{local}; a fixed $Y_C$
+combined with a fixed $Y_{L_e}$; \texttt{SpeciesFlags.sigma\_star} in the
+hadronic phase; a Bose condensate in either phase (refused through $\kappa$);
+and \texttt{SpeciesFlags.thermal\_neutrinos}, the flavours a mode does not
+track, which the engine carries and refuses.
+
+\begin{acknowledgments}
+Written as the specification of \texttt{eos/mixed}.
+\end{acknowledgments}
+
+\bibliography{../../docs/eos}
+
+\end{document}
